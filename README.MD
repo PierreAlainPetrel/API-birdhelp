@@ -31,6 +31,6 @@ local avec PostGIS, sans projet Supabase :
 ```bash
 createdb birdhelp_test
 psql -d birdhelp_test -f supabase/tests/local_stub.sql
-psql -d birdhelp_test -1 -f supabase/migrations/20261228200000_birdhelp_schema.sql
+psql -d birdhelp_test -1 -f supabase/migrations/20261228194358_birdhelp_schema.sql
 psql -d birdhelp_test -f supabase/tests/access_test.sql
 ```
