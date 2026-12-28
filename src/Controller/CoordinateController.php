@@ -2,7 +2,6 @@
 
 namespace App\Controller;
 
-use Exception;
 use App\Repository\FicheRepository;
 use App\Entity\GeographicCoordinate;
 use Symfony\Component\HttpFoundation\Request;
@@ -40,55 +39,27 @@ class CoordinateController extends AbstractController
         return new JsonResponse($json, Response::HTTP_OK);
     }
 
-    //TODO Refacto getCoordinateFormRadius, extraire le code et le mettre en service
-
     /**
-     * @Route("/coordinates/by_current_position/radius", name="coordiante_around_user_by_radius_meter")
+     * @Route("/coordinates/by_current_position/radius", name="coordiante_around_user_by_radius_meter", methods="POST")
      */
     public function getCoordinateFromRadiusMeter(Request $request)
     {
         $params = json_decode($request->getContent(), true);
-        $coordinate = $params["coordinates"];
-        $current_coord = new GeographicCoordinate;
-        $current_coord->setLattitude(strval($coordinate["latitude"]))
-            ->setLongitude(strval($coordinate["longitude"]))
-            ->setDiffDist($coordinate["latitude"] + $coordinate["longitude"]);
+        $latitude = $params["coordinates"]["latitude"] ?? null;
+        $longitude = $params["coordinates"]["longitude"] ?? null;
+        $radius = $params["radius"] ?? null;
 
-        $radius_meter = $params["radius"];
-
-        try {
-            //$convertisseur est la référence pour 1km en dist_diff
-            $convertisseur = 0.00900171;
-
-            $currentPosition = floatval($current_coord->getLattitude()) + floatval($current_coord->getLongitude());
-            $indice_de_recherche = ($radius_meter / 1000) * $convertisseur;
-
-            $indiceHigh = $currentPosition + $indice_de_recherche;
-            $indiceLow = $currentPosition - $indice_de_recherche;
-
-
-            $query = $this->coordinateRepository->createQueryBuilder("a")
-                ->where("a.diff_dist >= :low ")->andWhere("a.diff_dist <= :high")->setParameters([':low' => $indiceLow, ':high' => $indiceHigh]);
-
-            $query = $query->getQuery()->execute();
-            if (!$query) {
-                return new JsonResponse($query, Response::HTTP_FORBIDDEN);
-            }
-            /** @var GeographicCoordinate[] */
-            $listCoordinate = $query;
-            $idTosearch = [];
-            foreach ($listCoordinate as $key) {
-                $idTosearch[] = $key->getFiche()->getId();
-            }
-
-            $fiches = $this->ficheRepository->findBy(["id" => $idTosearch]);
-            $json = [];
-            foreach ($fiches as $fiche) {
-                $json[] = $this->ficheToJsonFormat->format($fiche);
-            }
-            return new JsonResponse($json, Response::HTTP_OK);
-        } catch (Exception $e) {
-            return new JsonResponse(["Erreur" => $e->getMessage], Response::HTTP_INTERNAL_SERVER_ERROR);
+        if (!is_numeric($latitude) || !is_numeric($longitude) || !is_numeric($radius) || $radius <= 0) {
+            return new JsonResponse(["message" => "Position ou rayon invalide"], Response::HTTP_BAD_REQUEST);
         }
+
+        $ids = $this->coordinateRepository->findFicheIdsWithinRadius((float) $latitude, (float) $longitude, (float) $radius);
+        $fiches = [];
+        foreach ($this->ficheRepository->findBy(["id" => $ids]) as $fiche) {
+            $fiches[$fiche->getId()] = $this->ficheToJsonFormat->format($fiche);
+        }
+
+        // findBy ne garde pas l'ordre : on le rétablit, du plus proche au plus loin.
+        return new JsonResponse(array_map(fn ($id) => $fiches[$id], $ids));
     }
 }

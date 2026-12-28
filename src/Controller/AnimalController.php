@@ -32,6 +32,6 @@ class AnimalController extends AbstractController
         foreach ($animals as $animal) {
             $animalsArray[] = ["id" => $animal->getId(), "color" => $animal->getColor()];
         }
-        return new JsonResponse(json_encode($animalsArray));
+        return new JsonResponse($animalsArray);
     }
 }

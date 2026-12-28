@@ -39,28 +39,32 @@ class GeographicCoordinateRepository extends ServiceEntityRepository
         }
     }
 
-//    /**
-//     * @return GeographicCoordinate[] Returns an array of GeographicCoordinate objects
-//     */
-//    public function findByExampleField($value): array
-//    {
-//        return $this->createQueryBuilder('g')
-//            ->andWhere('g.exampleField = :val')
-//            ->setParameter('val', $value)
-//            ->orderBy('g.id', 'ASC')
-//            ->setMaxResults(10)
-//            ->getQuery()
-//            ->getResult()
-//        ;
-//    }
+    /**
+     * Identifiants des fiches situées à moins de $radius mètres d'un point,
+     * de la plus proche à la plus lointaine (formule de haversine).
+     *
+     * @return int[]
+     */
+    public function findFicheIdsWithinRadius(float $latitude, float $longitude, float $radius): array
+    {
+        $sql = <<<'SQL'
+            SELECT fiche_id FROM (
+                SELECT fiche_id, 2 * 6371000 * asin(least(1, sqrt(
+                    power(sin(radians(CAST(lattitude AS double precision) - :lat) / 2), 2)
+                    + cos(radians(:lat)) * cos(radians(CAST(lattitude AS double precision)))
+                    * power(sin(radians(CAST(longitude AS double precision) - :lon) / 2), 2)
+                ))) AS distance
+                FROM geographic_coordinate
+                WHERE fiche_id IS NOT NULL
+            ) AS distances
+            WHERE distance <= :radius
+            ORDER BY distance
+            SQL;
 
-//    public function findOneBySomeField($value): ?GeographicCoordinate
-//    {
-//        return $this->createQueryBuilder('g')
-//            ->andWhere('g.exampleField = :val')
-//            ->setParameter('val', $value)
-//            ->getQuery()
-//            ->getOneOrNullResult()
-//        ;
-//    }
+        return $this->getEntityManager()->getConnection()->fetchFirstColumn($sql, [
+            'lat' => $latitude,
+            'lon' => $longitude,
+            'radius' => $radius,
+        ]);
+    }
 }

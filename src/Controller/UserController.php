@@ -2,137 +2,114 @@
 
 namespace App\Controller;
 
-use App\Entity\GeographicCoordinate;
-use Exception;
-use App\Repository\UserRepository;
+use App\Entity\Fiche;
 use App\Repository\FicheRepository;
-use App\Repository\GeographicCoordinateRepository;
-use App\Services\CompareFicheToFicheRetour;
+use App\Repository\UserRepository;
 use App\Services\FicheToJsonFormat;
 use Doctrine\ORM\EntityManagerInterface;
+use InvalidArgumentException;
+use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Annotation\Route;
-use Symfony\Component\HttpFoundation\JsonResponse;
-use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 
+/**
+ * ATTENTION : l'utilisateur est identifié par l'email qu'il déclare, sans
+ * preuve. Ne pas mettre en ligne avant d'avoir une vraie authentification.
+ */
 class UserController extends AbstractController
 {
     protected $helperRepository;
     protected $ficheRepository;
     protected $ficheToJsonFormat;
-    protected $coordinateRepository;
-    protected $compareFiche;
-    public function __construct(UserRepository $userRepository, FicheRepository $ficheRepository, FicheToJsonFormat $ficheToJsonFormat, GeographicCoordinateRepository $coordinateRepository, CompareFicheToFicheRetour $compareFicheToFicheRetour)
+
+    public function __construct(UserRepository $userRepository, FicheRepository $ficheRepository, FicheToJsonFormat $ficheToJsonFormat)
     {
         $this->helperRepository = $userRepository;
         $this->ficheRepository = $ficheRepository;
         $this->ficheToJsonFormat = $ficheToJsonFormat;
-        $this->coordinateRepository = $coordinateRepository;
-        $this->compareFiche = $compareFicheToFicheRetour;
-    }
-    /**
-     * @Route("/user/fiches/{id}", name="get_all_fiches_by_user")
-     */
-    public function getAllfichesByUser($id)
-    {
-        $json = [];
-        try {
-            $user = $this->helperRepository->findOneBy(["Email" => $id]);
-            if ($user == null) {
-                return new JsonResponse(null, Response::HTTP_FORBIDDEN);
-            }
-            $fiches = $this->ficheRepository->findBy(["helper" => $user->getId()]);
-
-            foreach ($fiches as $fiche) {
-
-                $json[] = $this->ficheToJsonFormat->format($fiche);
-            }
-
-            return new JsonResponse($json, Response::HTTP_OK);
-        } catch (Exception $e) {
-            return new JsonResponse(["error" => $e->getCode(), "Detail" => $e->getMessage()], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
     }
 
     /**
-     * @Route("/user/delete/fiche/{id}", name="delete_fiche_by_id",methods="POST")
+     * @Route("/user/fiches/{email}", name="get_all_fiches_by_user", methods="GET")
      */
-    public function deleteFicheuserById($id, Request $request, EntityManagerInterface $em)
+    public function getAllfichesByUser(string $email)
     {
-        try {
-            //controller si id de fiche existe
-            $fiche = $this->ficheRepository->findOneBy(['id' => $id]);
-            //sinon degage
-            if (!$fiche) {
-                //204
-                return new JsonResponse(["Erreur" => "Aucune fiche n'est trouvé"], Response::HTTP_NO_CONTENT);
-            }
+        $user = $this->helperRepository->findOneBy(["Email" => $email]);
+        $fiches = $user ? $this->ficheRepository->findBy(["helper" => $user], ["date" => "DESC"]) : [];
 
-            $params = json_decode($request->getContent(), true);
-            $userMail = $params["email"];
-            //Controller si le user existe
-            $user = $this->helperRepository->findOneBy(["Email" => $userMail]);
-            if (!$user) {
-                //204
-                return new JsonResponse(["Erreur" => "Aucun utilisateur n'est trouvé"], Response::HTTP_NO_CONTENT);
-            }
-            //Controller si l'id fiche correspond a l'utilisateur
-            if ($fiche->getHelper()->getId() != $user->getId()) {
-                //403
-                return new JsonResponse(["Erreur" => "l'utilisateur n'est pas autorisé a modifier cette fiche"], Response::HTTP_FORBIDDEN);
-            }
-            $coord = $this->coordinateRepository->findOneBy(["id" => $fiche->getCoordinate()->getId()]);
-            //supprimer le point geographique
-
-            $fiche->removeGeographicCoordinate($coord);
-            $animal = $fiche->getAnimal();
-
-            $em->remove($animal);
-            $em->remove($fiche);
-            $em->remove($coord);
-
-            $em->flush();
-
-            return new JsonResponse(Response::HTTP_OK);
-        } catch (Exception $e) {
-            return new JsonResponse(["Erreur" => $e->getMessage], Response::HTTP_INTERNAL_SERVER_ERROR);
-        }
+        return new JsonResponse(array_map([$this->ficheToJsonFormat, "format"], $fiches));
     }
 
     /**
-     * @Route("/user/fiche/update/{id}", name="fiche_update_by_id", methods="POST")
+     * @Route("/user/delete/fiche/{id}", name="delete_fiche_by_id", requirements={"id"="\d+"}, methods="POST")
      */
-    public function updateFicheById($id, Request $request, EntityManagerInterface $em)
+    public function deleteFicheuserById(int $id, Request $request, EntityManagerInterface $em)
     {
-
         $params = json_decode($request->getContent(), true);
-
         $fiche = $this->ficheRepository->find($id);
-        if (!$fiche) {
-            return new JsonResponse(Response::HTTP_INTERNAL_SERVER_ERROR);
+        if ($error = $this->refuse($fiche, $params["email"] ?? null)) {
+            return $error;
         }
 
-        $isUpdate = $this->compareFiche->compareFicheEntityToFicheRetourJson($params, $em);
-
-        if (!$isUpdate) {
-            return new JsonResponse($isUpdate, Response::HTTP_INTERNAL_SERVER_ERROR);
+        // La fiche et la coordonnée se référencent mutuellement : il faut
+        // rompre un des deux liens avant de supprimer.
+        $coordinate = $fiche->getCoordinate();
+        if ($coordinate) {
+            $coordinate->setFiche(null);
+            $fiche->setCoordinate(null);
+            $em->flush();
+            $em->remove($coordinate);
         }
+        $em->remove($fiche);
+        $em->flush();
 
         return new JsonResponse(null, Response::HTTP_NO_CONTENT);
     }
 
     /**
-     * @Route("/user/fiche/count/{id}", name="get_count_signalement", methods="GET")
+     * @Route("/user/fiche/update/{id}", name="fiche_update_by_id", requirements={"id"="\d+"}, methods="POST")
      */
-    public function getCountFicheByUserId($id)
+    public function updateFicheById(int $id, Request $request, EntityManagerInterface $em)
     {
-        try {
-            $id = $this->helperRepository->findOneBy(["Email" => $id]);
-            $count = $this->ficheRepository->count(["helper" => $id->getId()]);
-            return new JsonResponse($count, Response::HTTP_OK);
-        } catch (Exception $e) {
-            return new JsonResponse(['erreur' => $e->getCode(), 'details' => $e->getMessage()], Response::HTTP_INTERNAL_SERVER_ERROR);
+        $params = json_decode($request->getContent(), true) ?? [];
+        // La fiche modifiée est celle de l'URL, jamais celle du corps.
+        $fiche = $this->ficheRepository->find($id);
+        if ($error = $this->refuse($fiche, $params["helper"]["Email"] ?? null)) {
+            return $error;
         }
+
+        try {
+            $this->ficheToJsonFormat->updateFiche($fiche, $params);
+        } catch (InvalidArgumentException $e) {
+            return new JsonResponse(["message" => $e->getMessage()], Response::HTTP_BAD_REQUEST);
+        }
+        $em->flush();
+
+        return new JsonResponse(null, Response::HTTP_NO_CONTENT);
+    }
+
+    /**
+     * @Route("/user/fiche/count/{email}", name="get_count_signalement", methods="GET")
+     */
+    public function getCountFicheByUserId(string $email)
+    {
+        $user = $this->helperRepository->findOneBy(["Email" => $email]);
+
+        return new JsonResponse($user ? $this->ficheRepository->count(["helper" => $user]) : 0);
+    }
+
+    private function refuse(?Fiche $fiche, ?string $email): ?JsonResponse
+    {
+        if (!$fiche) {
+            return new JsonResponse(["message" => "Fiche introuvable"], Response::HTTP_NOT_FOUND);
+        }
+        $helper = $fiche->getHelper();
+        if (!$helper || $email === null || $helper->getEmail() !== $email) {
+            return new JsonResponse(["message" => "Cette fiche ne vous appartient pas"], Response::HTTP_FORBIDDEN);
+        }
+
+        return null;
     }
 }

@@ -2,12 +2,10 @@
 
 namespace App\Entity;
 
-use ApiPlatform\Core\Annotation\ApiResource;
 use App\Repository\GeographicCoordinateRepository;
 use Doctrine\ORM\Mapping as ORM;
 
 /**
- * @ApiResource()
  * @ORM\Entity(repositoryClass=GeographicCoordinateRepository::class)
  */
 class GeographicCoordinate
@@ -30,7 +28,7 @@ class GeographicCoordinate
     private $lattitude;
 
     /**
-     * @ORM\OneToOne(targetEntity=Fiche::class, inversedBy="geographicCoordinate")
+     * @ORM\ManyToOne(targetEntity=Fiche::class, inversedBy="geographicCoordinate")
      * @ORM\JoinColumn(onDelete="CASCADE")
      */
     private $fiche;
