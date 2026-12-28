@@ -21,3 +21,16 @@ php -S 0.0.0.0:8000 public/index.php
 
 Utiliser `schema:create` et non les migrations : leur historique ne permet pas
 de recréer la base depuis zéro.
+
+## Remplacement par Supabase
+
+`supabase/migrations/` contient le schéma, les règles d'accès, la recherche par
+rayon et le stockage des photos. Pour vérifier les règles sur un PostgreSQL
+local avec PostGIS, sans projet Supabase :
+
+```bash
+createdb birdhelp_test
+psql -d birdhelp_test -f supabase/tests/local_stub.sql
+psql -d birdhelp_test -1 -f supabase/migrations/20261228200000_birdhelp_schema.sql
+psql -d birdhelp_test -f supabase/tests/access_test.sql
+```
